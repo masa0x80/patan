@@ -39,6 +39,10 @@ import PatanCore
     @ObservationIgnored private(set) var collapsedWidth: CGFloat = 0
     /// 開いたときに使う幅の上限（設定）
     @ObservationIgnored var maxWidth: () -> CGFloat? = { nil }
+    /// 開いてから自動でたたむまでの秒数（設定）
+    @ObservationIgnored var autoCollapseSeconds: () -> Double? = { nil }
+    @ObservationIgnored var isSettingsOpen: () -> Bool = { false }
+    @ObservationIgnored private var autoCollapse: Task<Void, Never>?
     /// 入りきらず、まだ一度も見えていない項目があるかもしれないか
     @ObservationIgnored private var mayHaveUnseen = false
     /// 制限なしで読んだとき、使える幅が端まで埋まっていたか
@@ -224,6 +228,7 @@ import PatanCore
         }
         generation += 1
         isCollapsed = false
+        startAutoCollapse()
         if !fully, let limit {
             let units = roster.hiddenUnits(running: runningBundleIDs)
             if isFull || collapsedWidth + units.reduce(0, { $0 + $1.width }) > limit {
@@ -298,6 +303,7 @@ import PatanCore
         do {
             guard try await apply(plan) else { return }
             isCollapsed = true
+            autoCollapse?.cancel()
             // 一部だけを出していたときは、たたんだ幅をもう知っている
             if page == nil { collapsedWidth = layout.width(under: plan) }
             page = nil
@@ -309,6 +315,30 @@ import PatanCore
             NSLog("Patan: たたむことができません: %@", String(describing: error))
             fail("この macOS では、メニューバーの項目を隠せません")
         }
+    }
+
+    // MARK: - 自動でたたむ
+
+    private func startAutoCollapse() {
+        autoCollapse?.cancel()
+        guard let seconds = autoCollapseSeconds(), seconds > 0 else { return }
+        autoCollapse = Task {
+            var countdown = IdleCountdown(limit: .seconds(seconds), now: .now)
+            while !countdown.check(isInUse: isInUse, now: .now) {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled else { return }
+            }
+            await collapse(quietly: true)
+        }
+    }
+
+    /// 項目を使っている途中か。閉じると、押そうとしたアイコンや開いたメニューの元が消えてしまう。
+    private var isInUse: Bool {
+        if isMoving || isTurningPage || previewPage != nil || clockSession || isSettingsOpen() { return true }
+        if let location = CGEvent(source: nil)?.location, isOnItems(location) { return true }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return (windows as? [[String: Any]])?.contains { $0[kCGWindowLayer as String] as? Int == menuLevel } ?? false
     }
 
     // MARK: - 入りきらないときのスクロール

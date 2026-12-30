@@ -32,6 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         controller.notify = { [hud] in hud.show($0, isError: $1) }
         controller.onChange = { [weak self] in self?.updateAppearance() }
         controller.maxWidth = { [state] in state.config.maxWidth.map { CGFloat($0) } }
+        controller.autoCollapseSeconds = { [state] in state.config.autoCollapseSeconds }
+        controller.isSettingsOpen = { [weak self] in self?.window?.isVisible ?? false }
         controller.start()
         updateAppearance()
         warnAboutOtherManagers()

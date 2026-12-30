@@ -236,7 +236,8 @@ struct ConfigTests {
             # コメント
             hotkey = 'cmd+\' # バックスラッシュ
             glass="off"
-              maxWidth = 1_000
+              autoCollapseSeconds = 2.5
+            maxWidth = 1_000
             unknown = [1, 2]
 
             [other]
@@ -244,6 +245,7 @@ struct ConfigTests {
             """##)
         #expect(config.hotkey == "cmd+\\")
         #expect(config.glass == .off)
+        #expect(config.autoCollapseSeconds == 2.5)
         #expect(config.maxWidth == 1000)
         #expect(try ConfigFile.parse(#"hotkey = """#).hotkey == nil)
         #expect(try ConfigFile.parse(#"hotkey = "cmd+\\""#).hotkey == "cmd+\\")
@@ -278,7 +280,7 @@ struct ConfigTests {
         let text = """
             # 自分用のメモ
             hotkey = "ctrl+cmd+."   # 押しやすい
-            maxWidth = 620
+            autoCollapseSeconds = 5
 
             [other]
             key = 1
@@ -291,7 +293,7 @@ struct ConfigTests {
         #expect(updated == """
             # 自分用のメモ
             hotkey = ""   # 押しやすい
-            maxWidth = 620
+            autoCollapseSeconds = 5
             glass = "regular"
 
             [other]
@@ -299,6 +301,16 @@ struct ConfigTests {
 
             """)
         #expect(try ConfigFile.parse(updated) == config)
+    }
+
+    @Test func countsOnlyWhileIdle() {
+        let start = ContinuousClock.now
+        var countdown = IdleCountdown(limit: .seconds(5), now: start)
+        // 6 秒の時点では使っている途中なので閉じず、終わってから数え直す
+        let results = [(4, false), (6, true), (10, false), (11, false)].map { seconds, isInUse in
+            countdown.check(isInUse: isInUse, now: start + .seconds(seconds))
+        }
+        #expect(results == [false, false, false, true])
     }
 
     @Test func roundTripsThroughSymlink() throws {

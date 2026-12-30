@@ -17,6 +17,9 @@ public enum ConfigFile {
         # 項目の背面のガラス: "clear"（クリア） "regular"（標準） "off"（なし）
         glass = "clear"
 
+        # 開いてから自動でたたむまでの秒数。省略すると、自動ではたたまない
+        # autoCollapseSeconds = 5
+
         # 開いたときに使う幅の上限（ポイント）。省略すると、ノッチの右側の幅に合わせる
         # maxWidth = 620
 
@@ -24,7 +27,7 @@ public enum ConfigFile {
 
     public static func parse(_ text: String) throws -> Config {
         do {
-            // 5 のように小数点のない値も、幅として受け付ける
+            // 5 のように小数点のない値も、秒数や幅として受け付ける
             return try TOMLDecoder(isLenient: true).decode(Config.self, from: text)
         } catch let error as TOMLError {
             throw Failure(errorDescription: error.description)

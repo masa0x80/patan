@@ -62,12 +62,14 @@ public struct Config: Equatable, Sendable {
     public var glass = Glass.clear
     /// 開いたときに使う幅の上限（ポイント）。nil なら、ノッチの右側の幅に合わせる
     public var maxWidth: Double?
+    /// 開いてから自動でたたむまでの秒数。nil なら、自動ではたたまない
+    public var autoCollapseSeconds: Double?
 
     public init() {}
 }
 
 extension Config: Decodable {
-    private enum CodingKeys: String, CodingKey { case hotkey, glass, maxWidth }
+    private enum CodingKeys: String, CodingKey { case hotkey, glass, maxWidth, autoCollapseSeconds }
 
     /// 省略したときは既定値、空文字列は「割り当てない」として区別する。
     public init(from decoder: any Decoder) throws {
@@ -91,5 +93,23 @@ extension Config: Decodable {
             }
         }
         maxWidth = try number(.maxWidth)
+        autoCollapseSeconds = try number(.autoCollapseSeconds)
+    }
+}
+
+/// 使われないまま決まった時間が過ぎたかを数える。使っている間は進めず、終わってから数え直す。
+public struct IdleCountdown: Sendable {
+    private let limit: Duration
+    private var start: ContinuousClock.Instant
+
+    public init(limit: Duration, now: ContinuousClock.Instant) {
+        self.limit = limit
+        start = now
+    }
+
+    /// - Returns: 時間が過ぎたか
+    public mutating func check(isInUse: Bool, now: ContinuousClock.Instant) -> Bool {
+        if isInUse { start = now }
+        return now - start >= limit
     }
 }
