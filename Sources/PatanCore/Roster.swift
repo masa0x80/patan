@@ -34,6 +34,9 @@ public struct Roster: Equatable, Sendable, Codable {
 
     public func contains(bundleID: String) -> Bool { entries.contains { $0.bundleID == bundleID } }
 
+    /// 知っている項目のうち、最も広いものの幅
+    public var widest: CGFloat { entries.map(\.width).max() ?? 0 }
+
     /// 読み取った並びを反映する。載っていない項目は、これまでの位置に残す。
     /// - Parameter isBeyondLeft: 知っている項目を隠して初めて見えたもの。入りきらない項目は左端から
     ///   順に消えるので、新しい項目は、知っているどれよりも左にある

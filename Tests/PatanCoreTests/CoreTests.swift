@@ -113,6 +113,15 @@ struct RosterTests {
         #expect(roster.hiddenUnits(running: ["b"]).map(\.bundleID) == ["b"])
     }
 
+    @Test func knowsWidestItem() throws {
+        var roster = Roster()
+        #expect(roster.widest == 0)
+        roster.merge(try layout([item("a", 700, 90), item("b", 800), item("c", 830)], boundary: 860))
+        // 隣との隙間も含む。見えなくなった後も覚えている
+        roster.merge(try layout([item("b", 800), item("c", 830)], boundary: 860))
+        #expect(roster.widest == 100)
+    }
+
     @Test func followsReorderingOfVisiblePart() throws {
         var roster = Roster()
         roster.merge(try layout([item("a", 800), item("b", 830), item("c", 860), item("d", 920)], boundary: 890))

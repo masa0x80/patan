@@ -45,8 +45,10 @@ import PatanCore
     @ObservationIgnored var autoCollapseSeconds: () -> Double? = { nil }
     @ObservationIgnored var isSettingsOpen: () -> Bool = { false }
     @ObservationIgnored private var autoCollapse: Task<Void, Never>?
-    /// 入りきらず、まだ一度も見えていない項目があるかもしれないか
-    @ObservationIgnored private var mayHaveUnseen = false
+    /// 入りきらず、まだ一度も見えていない項目があるかもしれないか。起動直後は何もわからないので、あるものとする
+    @ObservationIgnored private var mayHaveUnseen = true
+    /// 起動してから、見えていない項目を一度は探したか
+    @ObservationIgnored private var hasSearched = false
     /// 制限なしで読んだとき、使える幅が端まで埋まっていたか
     @ObservationIgnored private var isFull = false
     @ObservationIgnored private var wantedOffset: Int?
@@ -224,8 +226,9 @@ import PatanCore
             roster.forgetMissing(
                 from: layout, under: plan, running: runningBundleIDs, unreadable: unreadable, limit: limit)
             if plan == nil {
-                // 端まで埋まっているなら、左にはみ出した項目がありうる
-                isFull = layout.width > limit - 40
+                // 次の項目が入らないほど埋まっているなら、左にはみ出した項目がありうる。
+                // はみ出した項目の幅はわからないので、知っている中で最も広いものと同じとみなす
+                isFull = layout.width > limit - max(40, roster.widest)
                 if isFull { mayHaveUnseen = true }
             }
         }
@@ -349,6 +352,11 @@ import PatanCore
             learn(layout, unreadable)
         }
         guard let layout else { return }
+        // 起動して最初にたたむ前に、必ず一度は探す。開いてから探すと、見ている前で項目が入れ替わる
+        if limit != nil, !hasSearched {
+            await searchUnseen()
+            guard current == generation else { return }
+        }
 
         let plan = roster.plan(alwaysShown: alwaysShown)
         do {
@@ -463,6 +471,8 @@ import PatanCore
             guard try await apply(roster.plan(alwaysShown: alwaysShown.union(candidates))) else { return }
             shownUnits = []
             try? await Task.sleep(for: .milliseconds(500))
+            // はみ出していた項目は、これまで「項目なし」に見えていたことがある
+            itemless.removeAll()
             guard let plan, let (layout, unreadable) = await read(), current == generation else { return }
             learn(layout.visible(under: plan), unreadable, isBeyondLeft: true)
         } catch {
@@ -474,17 +484,24 @@ import PatanCore
         if !mayHaveUnseen { isFull = false }
     }
 
+    /// 新しく見つからなくなるまで探す。一度に見えるのは、空いた場所に入る分だけ。
+    private func searchUnseen() async {
+        isTurningPage = true
+        defer { isTurningPage = false }
+        let current = generation
+        for _ in 0..<5 where mayHaveUnseen && current == generation { await findUnseen() }
+        if current == generation { hasSearched = true }
+    }
+
     /// 設定画面のために、すべて開く。まだ見えたことのない項目があれば、先に探す。
     func prepareSettings() async {
         // 起動直後やたたむ途中では、まだ何もわかっていない
         guard MenuBarReader.isTrusted, !isCollapsing, !isTurningPage, !isMoving else { return expand(fully: true) }
         if limit != nil, layout != nil, mayHaveUnseen {
-            isTurningPage = true
             isCollapsed = false
             generation += 1
             let current = generation
-            for _ in 0..<5 where mayHaveUnseen && current == generation { await findUnseen() }
-            isTurningPage = false
+            await searchUnseen()
             guard current == generation else { return }
         }
         expand(fully: true)
