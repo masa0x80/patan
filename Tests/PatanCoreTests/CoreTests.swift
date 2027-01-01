@@ -352,3 +352,26 @@ struct ItemlessProcessesTests {
         #expect(itemless.contains(2))
     }
 }
+
+struct RefreshPacingTests {
+    @Test func slowsDownWhileCollapsed() {
+        var pacing = RefreshPacing()
+        #expect(pacing.interval == 5)
+        pacing.isCollapsed = true
+        #expect(pacing.interval == 30)
+    }
+
+    @Test func staysPausedUntilEveryReasonIsGone() {
+        var pacing = RefreshPacing()
+        pacing.pause(.screenLocked)
+        pacing.pause(.screenAsleep)
+        pacing.resume(.screenAsleep)
+        // 画面がついても、ロック中はまだ止めておく
+        #expect(pacing.interval == nil)
+        pacing.resume(.screenLocked)
+        #expect(pacing.interval == 5)
+        pacing.pause(.sessionInactive)
+        pacing.resumeAll()
+        #expect(!pacing.isPaused)
+    }
+}

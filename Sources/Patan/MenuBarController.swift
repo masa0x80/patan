@@ -6,7 +6,9 @@ import PatanCore
 @Observable final class MenuBarController {
     static let boundaryID = "patan"
 
-    private(set) var isCollapsed = false
+    private(set) var isCollapsed = false {
+        didSet { changePacing { $0.isCollapsed = isCollapsed } }
+    }
     /// 設定画面に出す項目。左から右の順で、入りきらないものも含む
     private(set) var items: [MenuBarItem] = []
     /// すべて表示しても入りきらない項目の ID
@@ -63,6 +65,8 @@ import PatanCore
     @ObservationIgnored private var lastFullRead = ContinuousClock.now
     @ObservationIgnored private var observers: [Any] = []
     @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var pacing = RefreshPacing()
+    @ObservationIgnored private let apps = RunningApps()
 
     init(statusItem: NSStatusItem, paths: AppPaths) {
         self.statusItem = statusItem
@@ -91,14 +95,53 @@ import PatanCore
             return event
         }) { observers.append(monitor) }
 
-        // 起動の通知が届かないアプリや、幅の変わる項目に追いつくため、ときどき読み直す
-        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+        observePauses()
+        scheduleRefresh()
+        refresh()
+    }
+
+    // MARK: - 読み直す間隔
+
+    /// 画面が見えない間は読み直さない。
+    private func observePauses() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let pairs: [(NotificationCenter, Notification.Name, Notification.Name, RefreshPacing.PauseReason)] = [
+            (workspace, NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification, .screenAsleep),
+            (workspace, NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification,
+             .sessionInactive),
+            (distributed, .init("com.apple.screenIsLocked"), .init("com.apple.screenIsUnlocked"), .screenLocked),
+        ]
+        for (center, pause, resume, reason) in pairs {
+            observers.append(center.addObserver(forName: pause, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.changePacing { $0.pause(reason) } }
+            })
+            observers.append(center.addObserver(forName: resume, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.changePacing { $0.resume(reason) } }
+            })
+        }
+    }
+
+    private func changePacing(_ change: (inout RefreshPacing) -> Void) {
+        let before = pacing
+        change(&pacing)
+        guard pacing != before else { return }
+        if pacing.interval != before.interval { scheduleRefresh() }
+        // 止めている間の変化に追いつく。画面が戻った直後は、項目の位置が落ち着いていない
+        if before.isPaused, !pacing.isPaused { refresh(after: .seconds(1)) }
+    }
+
+    /// 起動の通知が届かないアプリや、幅の変わる項目に追いつくため、ときどき読み直す。
+    private func scheduleRefresh() {
+        timer?.invalidate()
+        timer = nil
+        guard let interval = pacing.interval else { return }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
-        timer.tolerance = 2
+        timer.tolerance = interval * 0.4
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-        refresh()
     }
 
     // MARK: - 読み取り
@@ -120,11 +163,12 @@ import PatanCore
     private func read() async -> (layout: MenuBarLayout, unreadable: Set<String>)? {
         guard MenuBarReader.isTrusted else { return nil }
         let start = ContinuousClock.now
-        if start - lastFullRead > .seconds(30) {
+        // 隠している間は、持っていないように見えるだけかもしれない。開いてから確かめ直す
+        if plan == nil, start - lastFullRead > .seconds(30) {
             itemless.removeAll()
             lastFullRead = start
         }
-        let apps = MenuBarReader.candidates().filter { !itemless.contains($0.pid) }
+        let apps = self.apps.candidates.filter { !itemless.contains($0.pid) }
         let change = lastChange
         let snapshot = await MenuBarReader.read(apps)
         // 読んでいる間に開閉したら、隠れていただけかどうかわからない
@@ -158,7 +202,7 @@ import PatanCore
 
     /// いまの並びを読み、ガラスの幅を合わせる。
     private func update() async {
-        guard !isMoving, !isTurningPage, isSettled else { return }
+        guard !pacing.isPaused, !isMoving, !isTurningPage, isSettled else { return }
         let change = lastChange
         guard let (layout, unreadable) = await read(), change == lastChange, !isMoving else { return }
         let shown = plan.map(layout.visible(under:)) ?? layout
@@ -207,9 +251,7 @@ import PatanCore
         onChange()
     }
 
-    private var runningBundleIDs: Set<String> {
-        Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
-    }
+    private var runningBundleIDs: Set<String> { apps.bundleIDs }
 
     /// 項目に使える幅。ノッチのない画面では nil（制限しない）
     private var limit: CGFloat? {
@@ -221,6 +263,7 @@ import PatanCore
     // MARK: - 開閉
 
     func toggle() {
+        changePacing { $0.resumeAll() }
         clockSession = false
         if isCollapsed { expand() } else { Task { await collapse() } }
     }
@@ -415,7 +458,7 @@ import PatanCore
     private func findUnseen() async {
         let current = generation
         let count = roster.hiddenUnits(running: runningBundleIDs).count
-        let candidates = Set(MenuBarReader.candidates().compactMap(\.bundleID)).filter { !roster.contains(bundleID: $0) }
+        let candidates = Set(apps.candidates.compactMap(\.bundleID)).filter { !roster.contains(bundleID: $0) }
         do {
             guard try await apply(roster.plan(alwaysShown: alwaysShown.union(candidates))) else { return }
             shownUnits = []

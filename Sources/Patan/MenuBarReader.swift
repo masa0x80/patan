@@ -32,17 +32,6 @@ nonisolated enum MenuBarReader {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
-    /// 項目を持ちうるアプリ。XPC サービスや拡張機能は数が多く、項目を持たないので除く。
-    @MainActor static func candidates() -> [App] {
-        NSWorkspace.shared.runningApplications.compactMap { app in
-            guard app.processIdentifier != getpid(),
-                  !["xpc", "appex"].contains(app.bundleURL?.pathExtension ?? "") else { return nil }
-            return App(
-                pid: app.processIdentifier, bundleID: app.bundleIdentifier,
-                name: app.localizedName ?? app.bundleIdentifier ?? "?", launchDate: app.launchDate)
-        }
-    }
-
     /// アプリごとにプロセス間通信が要るので、メインスレッドの外で同時に読む。
     @concurrent static func read(_ apps: [App]) async -> Snapshot {
         var readings = readAll(apps, timeout: 0.1)
