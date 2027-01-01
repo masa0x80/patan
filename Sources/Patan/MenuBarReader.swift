@@ -8,6 +8,7 @@ nonisolated enum MenuBarReader {
         let pid: pid_t
         let bundleID: String?
         let name: String
+        let launchDate: Date?
     }
 
     struct Snapshot: Sendable {
@@ -38,7 +39,7 @@ nonisolated enum MenuBarReader {
                   !["xpc", "appex"].contains(app.bundleURL?.pathExtension ?? "") else { return nil }
             return App(
                 pid: app.processIdentifier, bundleID: app.bundleIdentifier,
-                name: app.localizedName ?? app.bundleIdentifier ?? "?")
+                name: app.localizedName ?? app.bundleIdentifier ?? "?", launchDate: app.launchDate)
         }
     }
 

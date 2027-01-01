@@ -58,8 +58,8 @@ import PatanCore
     @ObservationIgnored private var isCollapsing = false
     /// layout を読んだ後に、並びが変わったかもしれないか
     @ObservationIgnored private var isStale = true
-    /// 項目を持たないとわかったプロセス。毎回問い合わせると遅いので、ときどきだけ確かめ直す
-    @ObservationIgnored private var withoutItems: Set<pid_t> = []
+    /// 読み飛ばすプロセス。ときどき、すべてを確かめ直す
+    @ObservationIgnored private var itemless = ItemlessProcesses()
     @ObservationIgnored private var lastFullRead = ContinuousClock.now
     @ObservationIgnored private var observers: [Any] = []
     @ObservationIgnored private var timer: Timer?
@@ -121,12 +121,18 @@ import PatanCore
         guard MenuBarReader.isTrusted else { return nil }
         let start = ContinuousClock.now
         if start - lastFullRead > .seconds(30) {
-            withoutItems = []
+            itemless.removeAll()
             lastFullRead = start
         }
-        let apps = MenuBarReader.candidates().filter { !withoutItems.contains($0.pid) }
+        let apps = MenuBarReader.candidates().filter { !itemless.contains($0.pid) }
+        let change = lastChange
         let snapshot = await MenuBarReader.read(apps)
-        withoutItems.formUnion(snapshot.withoutItems)
+        // 読んでいる間に開閉したら、隠れていただけかどうかわからない
+        if change == lastChange {
+            for app in apps where snapshot.withoutItems.contains(app.pid) {
+                itemless.insert(app.pid, launchedAt: app.launchDate, isRestricted: plan != nil)
+            }
+        }
         let elapsed = ContinuousClock.now - start
         if elapsed > .milliseconds(300) {
             NSLog("Patan: %d 個のプロセスの読み取りに %@ かかりました", apps.count, "\(elapsed)")
@@ -145,8 +151,8 @@ import PatanCore
 
     private func layoutMayHaveChanged(after delay: Duration) {
         isStale = true
-        // 一部だけを出している間に起動したアプリは、入りきらずに見えていないことがある
-        if page != nil { mayHaveUnseen = true }
+        // たたんでいる間や一部だけを出している間に起動したアプリは、隠れていて見えない
+        if restriction != nil { mayHaveUnseen = true }
         refresh(after: delay)
     }
 
@@ -246,6 +252,7 @@ import PatanCore
         cancelScroll()
         shownUnits = []
         lastChange = .now
+        itemless.restrictionChanged()
         if let layout { width = layout.width }
         onChange()
         // macOS が並べ直すのを待ってから、実際の幅に合わせる
@@ -265,6 +272,7 @@ import PatanCore
         restriction = next
         self.plan = plan
         lastChange = .now
+        itemless.restrictionChanged()
         return true
     }
 

@@ -328,3 +328,27 @@ struct ConfigTests {
         #expect(Hotkey(try #require(Config().hotkey))?.symbol == "⌃⌥B")
     }
 }
+
+struct ItemlessProcessesTests {
+    private let now = Date(timeIntervalSince1970: 1000)
+
+    @Test func rechecksAfterRestrictionChanges() {
+        var itemless = ItemlessProcesses()
+        itemless.insert(1, launchedAt: nil, isRestricted: false, now: now)
+        itemless.insert(2, launchedAt: nil, isRestricted: true, now: now)
+        #expect(itemless.contains(1))
+        #expect(itemless.contains(2))
+        // たたんでいる間に「項目なし」に見えたアプリは、開いたら読み直す
+        itemless.restrictionChanged()
+        #expect(itemless.contains(1))
+        #expect(!itemless.contains(2))
+    }
+
+    @Test func keepsCheckingJustLaunchedApps() {
+        var itemless = ItemlessProcesses()
+        itemless.insert(1, launchedAt: now.addingTimeInterval(-5), isRestricted: false, now: now)
+        itemless.insert(2, launchedAt: now.addingTimeInterval(-60), isRestricted: false, now: now)
+        #expect(!itemless.contains(1))
+        #expect(itemless.contains(2))
+    }
+}
